@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"uis-cli/internal/portal"
 	"uis-cli/internal/profile"
@@ -21,8 +22,9 @@ func TestPrivateLoginRefreshAndReads(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("UIS_CONFIG", filepath.Join(dir, "config.toml"))
 	t.Setenv("XDG_STATE_HOME", dir)
+	credentialCalls := filepath.Join(dir, "credential-calls")
 	a := profile.Account{ExpectedLogin: "FIXTURE@example.invalid"}
-	a.CredentialProcess.Command = []string{"sh", "-c", `printf '%s' '{"schemaVersion":"uis.credential-process/v1","fields":{"portal.login":"fixture@example.invalid","portal.password":"fixture-password","captcha.2captcha_api_key":"fixture-captcha-key"}}'`}
+	a.CredentialProcess.Command = []string{"sh", "-c", `printf 'x' >> "$1"; printf '%s' '{"schemaVersion":"uis.credential-process/v1","fields":{"portal.login":"fixture@example.invalid","portal.password":"fixture-password","captcha.2captcha_api_key":"fixture-captcha-key"}}'`, "helper", credentialCalls}
 	if err := profile.Save(profile.Path(), profile.Config{DefaultAccount: "fixture", Accounts: map[string]profile.Account{"fixture": a}}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +164,9 @@ func TestPrivateLoginRefreshAndReads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if b, err := os.ReadFile(credentialCalls); err != nil || string(b) != "xx" {
+		t.Fatalf("credential calls=%q, err=%v; expected one lookup per login/refresh including captcha", b, err)
+	}
 	if creates != 2 || probes != 2 {
 		t.Fatalf("creates=%d probes=%d", creates, probes)
 	}
@@ -222,6 +227,12 @@ func TestPrivateLoginRefreshAndReads(t *testing.T) {
 	after, _ = os.ReadFile(sessionPath)
 	if string(before) != string(after) {
 		t.Fatal("missing key changed session")
+	}
+
+	// Continue with a healthy credential source after the cooldown ends.
+	expired := time.Now().Add(-2 * refreshBackoff)
+	if e := os.Chtimes(credentialFailedMarker("fixture"), expired, expired); e != nil {
+		t.Fatal(e)
 	}
 
 	// UIS denies silent authorisation without an SSO session: login opens the form once.

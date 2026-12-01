@@ -1,0 +1,1 @@
+Private UIS reads now report credential-source failures with a retry time. Private login and refresh respect the same ten-minute cooldown, and each attempt reads the credential helper once even when UIS requires CAPTCHA.

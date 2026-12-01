@@ -18,11 +18,25 @@ const noAutoRefreshEnv = "UIS_NO_AUTO_REFRESH"
 // refreshBackoff pauses the automatic refresh after one failed. Every attempt
 // reads the credential vault (rate-limited) and may buy a captcha; parallel or
 // repeated reads after a provider-side login change must not burn both.
-// An explicit `auth refresh` always runs and clears the marker on success.
+// Explicit refresh bypasses provider backoff, but shares credential backoff.
 const refreshBackoff = 10 * time.Minute
 
 func refreshFailedMarker(name string) string {
 	return filepath.Join(profile.State(name), "auto-refresh-failed")
+}
+
+func credentialFailedMarker(name string) string {
+	return filepath.Join(profile.State(name), "private-credential-failed")
+}
+
+func credentialRetryAt(name string) time.Time {
+	if st, err := os.Stat(credentialFailedMarker(name)); err == nil {
+		at := st.ModTime().Add(refreshBackoff)
+		if time.Now().Before(at) {
+			return at
+		}
+	}
+	return time.Time{}
 }
 
 var exitCodeNames = map[int]string{1: "execution_failed", 2: "invalid_usage", 3: "authentication_required", 4: "permission_denied", 5: "not_found", 6: "provider_error", 7: "capability_unavailable", 8: "rate_limited", 9: "outcome_unknown", 10: "confirmation_required"}
@@ -51,6 +65,9 @@ func retryPrivateRead(ctx context.Context, g *globalFlags, c *portal.Client, ope
 	if e != nil || !autoRefreshAvailable(account) {
 		return first
 	}
+	if at := credentialRetryAt(name); !at.IsZero() {
+		return withAutoRefresh(credentialError("Credential source recently failed", at), "skipped_recent_failure", nil)
+	}
 	marker := refreshFailedMarker(name)
 	if st, err := os.Stat(marker); err == nil && time.Since(st.ModTime()) < refreshBackoff {
 		return withAutoRefresh(first, "skipped_recent_failure", nil)
@@ -59,8 +76,12 @@ func retryPrivateRead(ctx context.Context, g *globalFlags, c *portal.Client, ope
 		fmt.Fprintln(os.Stderr, "uis: private session rejected; refreshing it once automatically ("+noAutoRefreshEnv+"=1 disables)")
 	}
 	if e = refreshPrivateSession(ctx, g, name, account); e != nil {
+		var ee *ExitError
+		if errors.As(e, &ee) && ee.Details["stage"] == "credential_process" {
+			return withAutoRefresh(e, "refresh_failed", e)
+		}
 		if os.MkdirAll(filepath.Dir(marker), 0o700) == nil {
-			_ = os.WriteFile(marker, nil, 0o600)
+			_ = os.WriteFile(marker, []byte("failed"), 0o600)
 		}
 		return withAutoRefresh(first, "refresh_failed", e)
 	}
@@ -137,16 +158,19 @@ func refreshPrivateSession(ctx context.Context, g *globalFlags, name string, a p
 	if err != nil {
 		return err
 	}
-	fields, err := profile.Resolve(ctx, a, "portal.login", "portal.password")
+	if at := credentialRetryAt(name); !at.IsZero() {
+		return credentialError("Credential source recently failed", at)
+	}
+	const captchaField = "captcha.2captcha_api_key"
+	fields, err := profile.ResolveWithOptional(ctx, a, []string{"portal.login", "portal.password"}, []string{captchaField})
 	if err != nil {
-		return credentialError(err)
+		return recordCredentialFailure(name, err.Error())
 	}
 	err = portal.LoginAndPromote(ctx, profile.State(name), a.ExpectedLogin, a.ExpectedCustomerID, fields["portal.login"], fields["portal.password"], to, func() (string, error) {
-		f, e := profile.Resolve(ctx, a, "captcha.2captcha_api_key")
-		if e != nil {
-			return "", credentialError(e)
+		if fields[captchaField] == "" {
+			return "", recordCredentialFailure(name, "Credential field unavailable: "+captchaField)
 		}
-		return f["captcha.2captcha_api_key"], nil
+		return fields[captchaField], nil
 	})
 	if err != nil {
 		var ce *portal.CaptchaError
@@ -156,12 +180,28 @@ func refreshPrivateSession(ctx context.Context, g *globalFlags, name string, a p
 		return operationError(err)
 	}
 	_ = os.Remove(refreshFailedMarker(name))
+	_ = os.Remove(credentialFailedMarker(name))
 	return nil
 }
 
-// credentialError keeps exit 3 but names the stage: the external credential
-// source failed (for example a rate-limited vault), not the UIS login itself.
-// The recovery hint is deliberately absent so reads never auto-refresh on it.
-func credentialError(e error) error {
-	return &ExitError{Code: 3, Msg: e.Error(), Details: map[string]interface{}{"stage": "credential_process"}}
+func recordCredentialFailure(name, message string) error {
+	marker := credentialFailedMarker(name)
+	if os.MkdirAll(filepath.Dir(marker), 0o700) == nil {
+		_ = os.WriteFile(marker, []byte("failed"), 0o600)
+	}
+	return credentialError(message, credentialRetryAt(name))
+}
+
+// A credential error keeps exit 3, but gives a retry time and omits the
+// immediate refresh hint used for an expired UIS session.
+func credentialError(message string, retryAt time.Time) error {
+	details := map[string]interface{}{"stage": "credential_process"}
+	if !retryAt.IsZero() {
+		at := retryAt.UTC().Format(time.RFC3339Nano)
+		details["retry_at"] = at
+		message += "; retry the original command after the credential source recovers and the cooldown ends at " + at
+	} else {
+		message += "; retry the original command after the credential source recovers"
+	}
+	return &ExitError{Code: 3, Msg: message, Details: details}
 }

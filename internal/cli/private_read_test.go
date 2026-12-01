@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"uis-cli/internal/portal"
 	"uis-cli/internal/profile"
@@ -246,6 +247,63 @@ func TestPrivateReadAutoRefresh(t *testing.T) {
 		r := f.run("auth", "refresh", "--surface", "private", "--no-input")
 		if r.code != 3 || r.details["stage"] != "credential_process" || r.details["recovery"] != nil || f.logins != 0 {
 			t.Fatalf("credential failure not attributed: %s", r.out)
+		}
+	})
+
+	t.Run("credential_outage_blocks_read_and_explicit_retries_until_recovery", func(t *testing.T) {
+		f := newRefreshFixture(t)
+		dir := t.TempDir()
+		count := filepath.Join(dir, "credential-calls")
+		doc := filepath.Join(dir, "credentials.json")
+		a := profile.Account{ExpectedLogin: "fixture@example.invalid"}
+		a.CredentialProcess.Command = []string{"sh", "-c", `printf '.\n' >> "$1"; cat "$2"`, "helper", count, doc}
+		if err := profile.Save(profile.Path(), profile.Config{DefaultAccount: "fixture", Accounts: map[string]profile.Account{"fixture": a}}); err != nil {
+			t.Fatal(err)
+		}
+
+		search := append(append([]string{}, privateSearch...), "--all", "--slice", "1h", "--sort", "communication_id", "--order", "asc")
+		first := f.run(search...)
+		retryAt, err := time.Parse(time.RFC3339, fmt.Sprint(first.details["retry_at"]))
+		if first.code != 3 || first.details["stage"] != "credential_process" || first.details["recovery"] != nil || first.details["failed_slice"] == nil ||
+			err != nil || time.Until(retryAt) < 9*time.Minute || time.Until(retryAt) > 10*time.Minute {
+			t.Fatalf("first read should report a credential outage with a retry time: %s", first.out)
+		}
+		for _, args := range [][]string{
+			search,
+			{"auth", "refresh", "--surface", "private", "--no-input"},
+			{"auth", "login", "--surface", "private", "--no-input"},
+		} {
+			r := f.run(args...)
+			if r.code != 3 || r.details["stage"] != "credential_process" || r.details["recovery"] != nil || r.details["retry_at"] != first.details["retry_at"] {
+				t.Fatalf("retry should preserve the outage and original deadline: %s", r.out)
+			}
+		}
+		if b, err := os.ReadFile(count); err != nil || string(b) != ".\n" || f.logins != 0 {
+			t.Fatalf("credential calls=%q, login calls=%d, err=%v; expected one credential attempt", b, f.logins, err)
+		}
+		if b, _ := os.ReadFile(f.sessionPath); string(b) != staleSession {
+			t.Fatal("credential failure changed session")
+		}
+
+		f.writeSession(strings.Replace(staleSession, "stale-cabinet", "fresh-cabinet", 1))
+		if r := f.run(search...); r.code != 0 {
+			t.Fatalf("a usable session should still allow reads during the cooldown: %s", r.out)
+		}
+		f.writeSession(staleSession)
+
+		if err := os.WriteFile(doc, []byte(`{"schemaVersion":"uis.credential-process/v1","fields":{"portal.login":"fixture@example.invalid","portal.password":"fixture-password"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Age the cooldown instead of sleeping through it.
+		expired := time.Now().Add(-2 * refreshBackoff)
+		if err := os.Chtimes(credentialFailedMarker("fixture"), expired, expired); err != nil {
+			t.Fatal(err)
+		}
+		if r := f.run(search...); r.code != 0 || !strings.Contains(r.out, "private.report_constructor") || f.logins != 1 {
+			t.Fatalf("first read after recovery did not self-heal: exit=%d logins=%d %s", r.code, f.logins, r.out)
+		}
+		if b, err := os.ReadFile(count); err != nil || string(b) != ".\n.\n" {
+			t.Fatalf("credential calls=%q, err=%v; expected one more credential attempt", b, err)
 		}
 	})
 
