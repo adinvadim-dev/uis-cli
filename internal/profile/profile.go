@@ -110,16 +110,22 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 func Resolve(ctx context.Context, a Account, fields ...string) (map[string]string, error) {
+	return ResolveWithOptional(ctx, a, fields, nil)
+}
+
+// ResolveWithOptional reads one document. Missing or invalid optional fields
+// are omitted so a caller can require them only when its flow needs them.
+func ResolveWithOptional(ctx context.Context, a Account, required, optional []string) (map[string]string, error) {
 	out := map[string]string{}
 	need := false
-	for _, f := range fields {
+	for _, f := range required {
 		if f == "dataapi.access_token" && os.Getenv("UIS_TOKEN") != "" {
 			out[f] = os.Getenv("UIS_TOKEN")
 		} else {
 			need = true
 		}
 	}
-	if !need {
+	if !need && len(optional) == 0 {
 		return out, nil
 	}
 	argv := a.CredentialProcess.Command
@@ -147,7 +153,7 @@ func Resolve(ctx context.Context, a Account, fields ...string) (map[string]strin
 	if d.Decode(&extra) != io.EOF {
 		return nil, errors.New("credential_process must emit one document")
 	}
-	for _, f := range fields {
+	for _, f := range required {
 		if out[f] != "" {
 			continue
 		}
@@ -156,6 +162,12 @@ func Resolve(ctx context.Context, a Account, fields ...string) (map[string]strin
 			return nil, errors.New("credential field unavailable: " + f)
 		}
 		out[f] = value
+	}
+	for _, f := range optional {
+		var value string
+		if json.Unmarshal(doc.Fields[f], &value) == nil && value != "" {
+			out[f] = value
+		}
 	}
 	return out, nil
 }

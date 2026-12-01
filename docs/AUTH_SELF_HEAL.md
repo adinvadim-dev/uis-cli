@@ -26,9 +26,9 @@ Staff/cabinet reads can succeed while **private call search** fails: `staff empl
 
 ## Repair (once)
 
-Private reads now self-heal once automatically: when the account has a credential_process, the CLI performs this private refresh in-process and retries the read once before failing (never for writes or principal mismatch; `UIS_NO_AUTO_REFRESH=1` disables). If `error.details.auto_refresh.attempted` is true, the automatic refresh already ran; go straight to login below, not another refresh. After a failed automatic refresh, reads skip it for 10 minutes (`auto_refresh.outcome` `skipped_recent_failure`); an explicit `auth refresh` always runs.
+Check `error.details.stage` first. On `credential_process`, the credential source failed (for example, a rate-limited vault). Stop the run and retry the original read after the source recovers and `error.details.retry_at` (UTC) passes. The CLI backs off for 10 minutes even for an explicit private refresh or login. On versions without `retry_at`, still avoid immediate refresh or login.
 
-`error.details.stage` `credential_process` means the credential source failed (for example a rate-limited vault), not the UIS login. Do not retry refresh or login: every attempt reads the vault again. Report the blocker and retry after the source recovers.
+For other recoverable session errors, the CLI tries one automatic private refresh and one re-read when a credential_process is configured. Writes and principal mismatches do not auto-refresh. `UIS_NO_AUTO_REFRESH=1` disables automatic refresh. If `error.details.auto_refresh` reports an attempt or a recent failure, skip the explicit refresh step below. A recent failure is reported as `skipped_recent_failure` for up to 10 minutes.
 
 Use the configured account name and its `expected_login`, never an agent alias.
 
@@ -39,7 +39,7 @@ uis --account ACCOUNT --json auth status
 
 If the profile is missing, credential_process is unset, or the binary is not `$HOME/.local/bin/uis`, name that blocker and stop. Do not invent another account.
 
-On explicit auth error, **one** private refresh. Captcha via credential_process can take **minutes**. Use a long CLI timeout; do not SIGTERM at 20–45s.
+When the error suggests private refresh and the CLI has not already tried or skipped it, run **one** private refresh. Captcha via credential_process can take **minutes**. Use a long CLI timeout; do not SIGTERM at 20–45s.
 
 ```sh
 uis --account ACCOUNT --json --no-input --timeout 180s \
@@ -48,7 +48,7 @@ uis --account ACCOUNT --json --no-input --timeout 180s \
 
 Default `auth refresh` / `auth login` surface is Data API and does **not** renew the cabinet JWT. Always `--surface private --no-input`.
 
-If refresh fails closed (exit non-zero, `promoted` not true), **one** login with the same flags:
+If refresh fails with a UIS session or login error and the credential source is available, try **one** login with the same flags:
 
 ```sh
 uis --account ACCOUNT --json --no-input --timeout 180s \

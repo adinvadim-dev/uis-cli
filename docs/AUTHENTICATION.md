@@ -87,7 +87,7 @@ Session files live under `$XDG_STATE_HOME/uis/accounts/<name>/` (fallback `~/.lo
 
 ## Captcha adapter
 
-- Lazy-load `captcha.2captcha_api_key`.
+- Read the optional `captcha.2captcha_api_key` from the same credential document as the portal login and password. Require it only on a challenge.
 - Send only public challenge metadata (`websiteURL`, `websiteKey`, user-agent). Never send UIS cookies, CSRF, passwords, or account bodies.
 - CreateTask once; poll getTaskResult with ≥5s delay and wall-clock deadline.
 - Ambiguous paid-task outcome: do not create a duplicate task; fail with structured error.
@@ -95,7 +95,11 @@ Session files live under `$XDG_STATE_HOME/uis/accounts/<name>/` (fallback `~/.lo
 
 ## Principal and drift
 
-Private-session authentication failures include `auth refresh --surface private --no-input` in the recovery guidance. The default `auth login` / `auth refresh` surface is Data API and does not renew a cabinet session. Permission failures do not suggest reauthentication. Private reads now self-heal once automatically: on an expired, missing or unloadable session, an account with a credential_process runs the same in-process refresh as that command, promotes the session the same way and retries the read once; a failure keeps the original exit 3 and recovery plus `details.auto_refresh` (`attempted`, `outcome`, `error_code`). Mutations, principal mismatch and `UIS_NO_AUTO_REFRESH=1` never refresh automatically. After a failed automatic refresh, reads skip it for 10 minutes (`outcome` `skipped_recent_failure`); an explicit `auth refresh` ignores and clears that back-off. A credential_process failure reports exit 3 with `details.stage` `credential_process` and no recovery hint. Since 2026-11-25 UIS answers a silent SSO authorisation without a session with `sso/callback?error=…` (HTTP 401); private login then opens `sso.uiscom.ru/login` once and submits the captcha form there.
+Private reads with a configured credential_process automatically refresh an expired, missing or unloadable session once, then retry the read. Mutations, principal mismatch and `UIS_NO_AUTO_REFRESH=1` never trigger automatic refresh. After a non-credential automatic refresh failure, reads skip automatic refresh for 10 minutes (`details.auto_refresh.outcome: skipped_recent_failure`). An explicit private login or refresh can still run in that case.
+
+If credentials cannot be resolved, both the failed call and subsequent calls that need private login return exit 3 with `details.stage: credential_process` and omit the immediate refresh hint. The CLI pauses **all private login and refresh attempts for that account**, including explicit ones, for 10 minutes. `details.retry_at` gives the UTC time to retry the original command after the source has recovered. Successful reads using an existing session continue during the cooldown. The marker stores no secrets. The default Data API login and refresh stay separate.
+
+Since 2026-11-25 UIS answers a silent SSO authorisation without a session with `sso/callback?error=…` (HTTP 401). Private login then opens `sso.uiscom.ru/login` once and submits the captcha form there.
 
 Before any private mutation:
 

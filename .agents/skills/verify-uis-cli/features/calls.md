@@ -26,7 +26,12 @@ Preconditions: existing authorized profile/session, Data API credentials through
 
 - The full existing suite needs both private and Data API surfaces. A missing credential or fixture is a failed precondition, not proof of the remaining surface.
 - Private communication IDs and classic call-session IDs are not interchangeable. Private employee/scenario filters use names; numeric filters need Data API.
-- Ordinary commands do not refresh sessions automatically. Login/refresh may involve paid CAPTCHA and are separate from these reads.
+- Private reads can auto-refresh an expired session. For live read-only proof, set `UIS_NO_AUTO_REFRESH=1` and reuse a healthy session. Login and refresh may trigger paid CAPTCHA.
+
+## Private auth recovery
+
+- Entry points: `calls search --source private --all --slice 1h` and `auth login|refresh --surface private --no-input`.
+- Use `go test ./internal/cli -run 'TestPrivateReadAutoRefresh|TestPrivateLoginRefreshAndReads' -count=1` for the expired-session, failed-helper and CAPTCHA paths. The test helper counts actual invocations and local HTTP fixtures emulate the providers. Keep the live proof to a read with the same session. Do not provoke an outage or buy CAPTCHA for verification.
 
 ## Operator analysis extension
 
