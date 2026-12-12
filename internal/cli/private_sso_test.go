@@ -142,6 +142,10 @@ func TestPrivateLoginOneTimeCode(t *testing.T) {
 		t.Fatalf("exit=%d details=%v", r.code, r.details)
 	}
 
+	if err := withAutoRefresh(operationError(&portal.Error{Code: 3, Stage: "cabinet_http"}), "refresh_failed", operationError(&portal.Error{Code: 3, Stage: "sso_otp_required"})); strings.Contains(err.Error(), privateAuthRecovery) || !strings.Contains(err.Error(), "otp_process") {
+		t.Fatalf("plain message repeats the login hint: %v", err)
+	}
+
 	since := filepath.Join(t.TempDir(), "since")
 	a.OTPProcess.Command = []string{"sh", "-c", `printf '%s %s' "$UIS_OTP_SINCE" "$UIS_OTP_CHANNEL" > "$1"; printf '%s' '{"schemaVersion":"uis.otp-process/v1","code":"123456"}'`, "helper", since}
 	save()

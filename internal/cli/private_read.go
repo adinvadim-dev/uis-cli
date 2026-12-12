@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"uis-cli/internal/portal"
@@ -142,6 +143,7 @@ func withAutoRefresh(e error, outcome string, cause error) error {
 	for k, v := range ee.Details {
 		details[k] = v
 	}
+	msg := ee.Msg
 	attempt := map[string]interface{}{"attempted": true, "outcome": outcome}
 	if cause != nil {
 		code := 1
@@ -157,13 +159,14 @@ func withAutoRefresh(e error, outcome string, cause error) error {
 					attempt[k] = v
 				}
 			}
-			if ce.Details["action"] != nil {
+			if action, _ := ce.Details["action"].(string); action != "" {
+				// The read's own hint would only repeat the paid login.
 				delete(details, "recovery")
+				msg = strings.ReplaceAll(msg, "; run "+privateAuthRecovery, "") + "; " + action
 			}
 		}
 	}
 	details["auto_refresh"] = attempt
-	msg := ee.Msg
 	if outcome != "refreshed" {
 		msg += "; automatic private refresh attempted (" + outcome + ")"
 	}
