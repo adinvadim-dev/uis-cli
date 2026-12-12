@@ -20,6 +20,7 @@ uis [global flags] <command> [subcommand] [args]
 
 ```text
 uis auth login|status|logout|refresh
+uis auth export --out FILE   # stored private session → new 0600 file
 uis account add|list|show|use|remove|doctor
 uis capability list|probe
 

@@ -65,6 +65,16 @@ func retryPrivateRead(ctx context.Context, g *globalFlags, c *portal.Client, ope
 	if e != nil || !autoRefreshAvailable(account) {
 		return first
 	}
+	renewed, e := renewPrivateSession(ctx, g, name, account)
+	if e != nil {
+		return withAutoRefresh(first, "refresh_failed", e)
+	}
+	if renewed {
+		return rereadPrivate(g, read, first)
+	}
+	if len(account.CredentialProcess.Command) == 0 {
+		return first
+	}
 	if at := credentialRetryAt(name); !at.IsZero() {
 		return withAutoRefresh(credentialError("Credential source recently failed", at), "skipped_recent_failure", nil)
 	}
@@ -75,7 +85,7 @@ func retryPrivateRead(ctx context.Context, g *globalFlags, c *portal.Client, ope
 	if g.Verbose {
 		fmt.Fprintln(os.Stderr, "uis: private session rejected; refreshing it once automatically ("+noAutoRefreshEnv+"=1 disables)")
 	}
-	if e = refreshPrivateSession(ctx, g, name, account); e != nil {
+	if e = loginPrivateSession(ctx, g, name, account); e != nil {
 		var ee *ExitError
 		if errors.As(e, &ee) && ee.Details["stage"] == "credential_process" {
 			return withAutoRefresh(e, "refresh_failed", e)
@@ -85,7 +95,12 @@ func retryPrivateRead(ctx context.Context, g *globalFlags, c *portal.Client, ope
 		}
 		return withAutoRefresh(first, "refresh_failed", e)
 	}
-	c, e = privateClient(g)
+	return rereadPrivate(g, read, first)
+}
+
+// rereadPrivate repeats the read once with the replaced session.
+func rereadPrivate(g *globalFlags, read func(*portal.Client) error, first error) error {
+	c, e := privateClient(g)
 	if e == nil {
 		e = operationError(read(c))
 	}
@@ -113,7 +128,7 @@ func autoRefreshAvailable(a profile.Account) bool {
 	if v := os.Getenv(noAutoRefreshEnv); v == "1" || v == "true" {
 		return false
 	}
-	return len(a.CredentialProcess.Command) > 0 && portal.NormalizeLogin(a.ExpectedLogin) != "" && a.ExpectedCustomerID == ""
+	return portal.NormalizeLogin(a.ExpectedLogin) != "" && a.ExpectedCustomerID == ""
 }
 
 // withAutoRefresh records the attempt on the returned error without changing
@@ -135,6 +150,17 @@ func withAutoRefresh(e error, outcome string, cause error) error {
 			code = ce.Code
 		}
 		attempt["error_code"] = exitCodeNames[code]
+		if ce != nil {
+			// Name where the login stopped: the original read only says "expired".
+			for _, k := range []string{"stage", "action", "retry_at"} {
+				if v := ce.Details[k]; v != nil && v != "" {
+					attempt[k] = v
+				}
+			}
+			if ce.Details["action"] != nil {
+				delete(details, "recovery")
+			}
+		}
 	}
 	details["auto_refresh"] = attempt
 	msg := ee.Msg
@@ -144,10 +170,47 @@ func withAutoRefresh(e error, outcome string, cause error) error {
 	return &ExitError{Code: ee.Code, Msg: msg, Details: details}
 }
 
-// refreshPrivateSession is the non-interactive private login/refresh shared by
-// `auth login|refresh --surface private` and the read self-heal. It promotes
-// the staged session only after credential binding and an authenticated read.
+// renewPrivateSession swaps an expired session for a fresh one through the stored
+// SSO session. It is free: no vault read, captcha or one-time code. false without
+// an error means there is no usable SSO session and a full login is needed.
+func renewPrivateSession(ctx context.Context, g *globalFlags, name string, a profile.Account) (bool, error) {
+	dir := profile.State(name)
+	s, err := portal.LoadSession(dir)
+	if err != nil || s.SSOToken == "" || a.ExpectedCustomerID != "" {
+		return false, nil
+	}
+	to, err := timeout(g)
+	if err != nil {
+		return false, err
+	}
+	err = portal.RenewAndPromote(ctx, dir, a.ExpectedLogin, to)
+	var pe *portal.Error
+	if errors.As(err, &pe) && pe.Code == 3 {
+		if pe.Stage == "sso_session_rejected" {
+			return false, portal.ForgetSSO(dir, s.SSOToken)
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, operationError(err)
+	}
+	_ = os.Remove(refreshFailedMarker(name))
+	return true, nil
+}
+
+// refreshPrivateSession renews through the SSO session and logs in only when UIS
+// no longer accepts it.
 func refreshPrivateSession(ctx context.Context, g *globalFlags, name string, a profile.Account) error {
+	if renewed, err := renewPrivateSession(ctx, g, name, a); renewed || err != nil {
+		return err
+	}
+	return loginPrivateSession(ctx, g, name, a)
+}
+
+// loginPrivateSession is the non-interactive full login behind
+// `auth login --surface private`, also used when no SSO session is left. It promotes
+// the staged session only after credential binding and an authenticated read.
+func loginPrivateSession(ctx context.Context, g *globalFlags, name string, a profile.Account) error {
 	if portal.NormalizeLogin(a.ExpectedLogin) == "" {
 		return exitf(3, "Configure expected_login before private login")
 	}
@@ -166,12 +229,18 @@ func refreshPrivateSession(ctx context.Context, g *globalFlags, name string, a p
 	if err != nil {
 		return recordCredentialFailure(name, err.Error())
 	}
+	var otp portal.OTPSource
+	if len(a.OTPProcess.Command) > 0 {
+		otp = func(ctx context.Context, since time.Time, channel string) (string, error) {
+			return profile.ResolveOTP(ctx, a, since, channel)
+		}
+	}
 	err = portal.LoginAndPromote(ctx, profile.State(name), a.ExpectedLogin, a.ExpectedCustomerID, fields["portal.login"], fields["portal.password"], to, func() (string, error) {
 		if fields[captchaField] == "" {
 			return "", recordCredentialFailure(name, "Credential field unavailable: "+captchaField)
 		}
 		return fields[captchaField], nil
-	})
+	}, otp)
 	if err != nil {
 		var ce *portal.CaptchaError
 		if errors.As(err, &ce) {

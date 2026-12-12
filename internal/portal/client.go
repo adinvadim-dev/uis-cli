@@ -23,6 +23,8 @@ type Error struct {
 	Code            int
 	Stage, TicketID string
 	CampaignID      string
+	// RetryAt is set when the provider named a wait (login limiter).
+	RetryAt time.Time
 }
 
 func (e *Error) Error() string {
@@ -35,6 +37,7 @@ func (e *Error) Error() string {
 type Object = map[string]interface{}
 type Session struct {
 	CabinetToken string    `json:"cabinet_token,omitempty"`
+	SSOToken     string    `json:"sso_token,omitempty"`
 	AppToken     string    `json:"app_token"`
 	GoToken      string    `json:"go_token"`
 	Login        string    `json:"login"`
@@ -65,7 +68,12 @@ func Promote(dir string, s Session, expected string, verify func(Session) (strin
 	}
 	s.Login = principal
 	s.UpdatedAt = time.Now().UTC()
-	if e = os.MkdirAll(dir, 0700); e != nil {
+	return writeSession(dir, s)
+}
+
+func writeSession(dir string, s Session) error {
+	e := os.MkdirAll(dir, 0700)
+	if e != nil {
 		return e
 	}
 	f, e := os.CreateTemp(dir, ".staged-*")

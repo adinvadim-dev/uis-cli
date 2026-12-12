@@ -66,7 +66,7 @@ func newRefreshFixture(t *testing.T) *refreshFixture {
 		case "uis-prod-msk-comagic-api.uiscom.ru/callback":
 			http.SetCookie(w, &http.Cookie{Name: "access_token", Value: "fresh-go", Path: "/"})
 			fmt.Fprint(w, "ok")
-		case "go.uiscom.ru/":
+		case "uis-prod-msk-uc-sso-api.uiscom.ru/sso/check":
 			http.SetCookie(w, &http.Cookie{Name: "auth", Value: url.QueryEscape(`{"jwt":"fresh-cabinet"}`), Domain: ".uiscom.ru", Path: "/"})
 			fmt.Fprint(w, "ok")
 		case "uis-prod-msk-comagic-api.uiscom.ru/infopin/tech-support-web-type":
