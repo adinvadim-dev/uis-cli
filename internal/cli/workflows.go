@@ -54,6 +54,15 @@ func confirm(g *globalFlags, plan interface{}) error {
 
 const privateAuthRecovery = "auth refresh --surface private --no-input"
 
+// otpActions names the step that unblocks a login stopped at the one-time code.
+var otpActions = map[string]string{
+	"sso_otp_required":    "UIS asks for a one-time code: configure otp_process for this account",
+	"sso_otp_unavailable": "UIS asks for a one-time code: otp_process returned none; run it by hand to see why",
+	"sso_otp_rejected":    "UIS refused the one-time code",
+	"sso_invalid_code":    "UIS refused the one-time code",
+	"sso_expired_code":    "UIS refused the one-time code as expired",
+}
+
 func operationError(e error) error {
 	if e == nil {
 		return nil
@@ -65,7 +74,15 @@ func operationError(e error) error {
 			details["campaign_id"] = pe.CampaignID
 		}
 		message := pe.Error()
-		if pe.Code == 3 {
+		if !pe.RetryAt.IsZero() {
+			details["retry_at"] = pe.RetryAt.Format(time.RFC3339)
+			message += "; UIS limits login attempts, retry after " + pe.RetryAt.Format(time.RFC3339)
+		}
+		if action := otpActions[pe.Stage]; action != "" {
+			// Another refresh repeats the paid captcha and mails another code.
+			details["action"] = action
+			message += "; " + action
+		} else if pe.Code == 3 {
 			details["recovery"] = privateAuthRecovery
 			message += "; run " + privateAuthRecovery
 		}

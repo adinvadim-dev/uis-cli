@@ -1,0 +1,1 @@
+Private UIS sessions now renew for 30 days without a password, captcha or code: the CLI stores the SSO session and reissues expired tokens through it. Private login also completes the mailed one-time-code step UIS added (`otp_process`), names the stage where a login stopped, and `uis auth export` writes the session for another system.

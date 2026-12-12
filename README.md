@@ -30,7 +30,7 @@ uis auth login --surface dataapi
 uis auth status
 ```
 
-`auth login --surface dataapi` checks credential availability, not provider acceptance. `auth login|refresh --surface private` stages a fresh login and preserves the previous session on mismatch or any failure. Login labels are trimmed and matched case-insensitively; a configured customer-ID binding fails closed until a customer probe is observed. Legacy JSON Data API config remains readable; explicit account selection prevents reuse of a legacy stored token from another profile. `config set` only writes legacy JSON config, never TOML profiles. Prefer migrating stored tokens into the external helper.
+`auth login --surface dataapi` checks credential availability, not provider acceptance. `auth login --surface private` performs a full login (captcha, plus the mailed code through `otp_process`); `auth refresh` first renews through the stored 30-day SSO session. Both stage the result and preserve the previous session on mismatch or any failure. Login labels are trimmed and matched case-insensitively; a configured customer-ID binding fails closed until a customer probe is observed. Legacy JSON Data API config remains readable; explicit account selection prevents reuse of a legacy stored token from another profile. `config set` only writes legacy JSON config, never TOML profiles. Prefer migrating stored tokens into the external helper.
 
 ## Calls and filters
 

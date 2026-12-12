@@ -67,7 +67,7 @@ func TestPrivateLoginRefreshAndReads(t *testing.T) {
 			}
 			http.SetCookie(w, &http.Cookie{Name: "sso", Value: "fixture-sso", Path: "/"})
 			http.Redirect(w, r, "https://app.uiscom.ru/sso/callback", 302)
-		case "go.uiscom.ru/":
+		case "uis-prod-msk-uc-sso-api.uiscom.ru/sso/check":
 			http.SetCookie(w, &http.Cookie{Name: "auth", Value: url.QueryEscape(`{"jwt":"fixture-cabinet"}`), Domain: ".uiscom.ru", Path: "/"})
 			fmt.Fprint(w, "ok")
 		case "app.uiscom.ru/sso/callback":

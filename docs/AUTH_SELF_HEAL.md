@@ -28,6 +28,15 @@ Staff/cabinet reads can succeed while **private call search** fails: `staff empl
 
 Check `error.details.stage` first. On `credential_process`, the credential source failed (for example, a rate-limited vault). Stop the run and retry the original read after the source recovers and `error.details.retry_at` (UTC) passes. The CLI backs off for 10 minutes even for an explicit private refresh or login. On versions without `retry_at`, still avoid immediate refresh or login.
 
+The stage also names a login that stopped at the one-time code. UIS accepted the captcha and the password, so do not touch the solver:
+
+| stage (also in `auto_refresh.stage`) | Do |
+| --- | --- |
+| `sso_otp_required` | configure `otp_process` ([AUTHENTICATION.md](AUTHENTICATION.md#one-time-code-contract)), then one `auth login` |
+| `sso_otp_unavailable` | run the `otp_process` command by hand with `UIS_OTP_SINCE` five minutes back; fix the mailbox access it reports |
+| `sso_invalid_code`, `sso_expired_code`, `sso_otp_rejected` | one more `auth login` after three minutes |
+| `sso_too_many_attempts`, `sso_ip_block` | no login attempts until `retry_at`; every attempt extends the wait |
+
 For other recoverable session errors, the CLI tries one automatic private refresh and one re-read when a credential_process is configured. Writes and principal mismatches do not auto-refresh. `UIS_NO_AUTO_REFRESH=1` disables automatic refresh. If `error.details.auto_refresh` reports an attempt or a recent failure, skip the explicit refresh step below. A recent failure is reported as `skipped_recent_failure` for up to 10 minutes.
 
 Use the configured account name and its `expected_login`, never an agent alias.
@@ -55,7 +64,7 @@ uis --account ACCOUNT --json --no-input --timeout 180s \
   auth login --surface private
 ```
 
-`--no-input` uses credential_process + 2Captcha (`YandexSmartCaptchaTaskProxyless`). Headed browser only if AUTHENTICATION.md requires it; use the configured managed browser profile, not a personal one. Stop on passkey / password prompt / human OTP.
+`--no-input` uses credential_process + 2Captcha (`YandexSmartCaptchaTaskProxyless`). Headed browser only if AUTHENTICATION.md requires it; use the configured managed browser profile, not a personal one. The mailed one-time code is read by `otp_process`. Stop on a passkey or password prompt.
 
 Do not refresh twice in the same incident. Do not use login as transport recovery.
 
@@ -77,7 +86,7 @@ Tell humans the **exact** next physical step, not a generic escalate:
 
 | Blocker | Next step |
 | --- | --- |
-| passkey / password / human OTP in headed login | owner completes that prompt in the configured managed browser profile |
+| passkey / password in headed login | owner completes that prompt in the configured managed browser profile |
 | 2Captcha zero balance / unsolvable / no `captcha.2captcha_api_key` | top up or restore credential-process captcha field |
 | credential_process missing `portal.login` / `portal.password` | restore `uis-credentials` helper; do not paste passwords in chat |
 | principal mismatch vs `expected_login` | staged session discarded; owner checks UIS login identity |

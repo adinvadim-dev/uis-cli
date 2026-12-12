@@ -2,6 +2,7 @@ package portal
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,6 +18,11 @@ import (
 const appOrigin = "https://app.uiscom.ru"
 const goOrigin = "https://uis-prod-msk-comagic-api.uiscom.ru"
 const userAgent = "Mozilla/5.0"
+const ssoOrigin = "https://sso.uiscom.ru"
+
+// cabinetCheckURL answers a visitor with an SSO session by issuing the domain
+// `auth` cookie that holds the cabinet JWT. go.uiscom.ru itself never issues it.
+const cabinetCheckURL = "https://uis-prod-msk-uc-sso-api.uiscom.ru/sso/check"
 
 // loginSteps bounds one redirect chain. The denied-silent-auth path below takes 7 steps.
 const loginSteps = 12
@@ -37,9 +43,13 @@ func ssoCallbackError(raw string) bool {
 // NormalizeLogin matches login labels case-insensitively; passwords are untouched.
 func NormalizeLogin(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
+// OTPSource returns the one-time code UIS sent after since through channel
+// (for example "email").
+type OTPSource func(ctx context.Context, since time.Time, channel string) (string, error)
+
 // LoginAndPromote binds credentials to a successful read, not an independently
 // reported provider identity. No write verification callback is installed.
-func LoginAndPromote(ctx context.Context, dir, expected, customer, login, password string, timeout time.Duration, captchaKey func() (string, error)) error {
+func LoginAndPromote(ctx context.Context, dir, expected, customer, login, password string, timeout time.Duration, captchaKey func() (string, error), otp OTPSource) error {
 	if NormalizeLogin(expected) == "" || NormalizeLogin(login) != NormalizeLogin(expected) {
 		return &Error{Code: 3, Stage: "credential_binding"}
 	}
@@ -47,11 +57,10 @@ func LoginAndPromote(ctx context.Context, dir, expected, customer, login, passwo
 	if customer != "" {
 		return &Error{Code: 7, Stage: "customer_probe_unavailable"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
-	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
-	h := &http.Client{Jar: jar, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	l := loginFlow{http: h, key: captchaKey}
+	l := newLoginFlow(timeout)
+	l.key, l.otp = captchaKey, otp
 	b, _, err := l.request(ctx, "POST", "https://www.uiscom.ru/api/", url.Values{"method": {"login"}, "params[email]": {login}, "params[password]": {password}, "params[token]": {"0token"}})
 	if err != nil {
 		return err
@@ -67,16 +76,54 @@ func LoginAndPromote(ctx context.Context, dir, expected, customer, login, passwo
 	if next == "" {
 		next = appOrigin
 	}
-	app, err := l.follow(ctx, next, appOrigin, login, password, true)
+	return l.promote(ctx, dir, next, NormalizeLogin(expected), login, password, timeout)
+}
+
+// RenewAndPromote replaces an expired session using only the stored SSO session:
+// no credentials, captcha or one-time code. Code 3 means UIS no longer accepts it.
+func RenewAndPromote(ctx context.Context, dir, expected string, timeout time.Duration) error {
+	old, err := LoadSession(dir)
+	if err != nil || old.SSOToken == "" {
+		return &Error{Code: 3, Stage: "sso_session_missing"}
+	}
+	if NormalizeLogin(expected) == "" || NormalizeLogin(old.Login) != NormalizeLogin(expected) {
+		return &Error{Code: 3, Stage: "principal_mismatch"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	l := newLoginFlow(timeout)
+	sso, _ := url.Parse(ssoOrigin + "/")
+	l.http.Jar.SetCookies(sso, []*http.Cookie{{Name: "access_token", Value: old.SSOToken, Path: "/", Secure: true}})
+	return l.promote(ctx, dir, appOrigin+"/", NormalizeLogin(expected), "", "", timeout)
+}
+
+// ForgetSSO drops a rejected SSO session and keeps the other tokens, so later
+// reads do not repeat a renewal UIS already refused.
+func ForgetSSO(dir, rejected string) error {
+	s, err := LoadSession(dir)
+	if err != nil || s.SSOToken != rejected {
+		return err
+	}
+	s.SSOToken = ""
+	return writeSession(dir, s)
+}
+
+// promote collects every surface token from a jar that holds, or is about to
+// obtain, an SSO session. An empty password forbids the login form.
+func (l *loginFlow) promote(ctx context.Context, dir, next, expected, login, password string, timeout time.Duration) error {
+	app, err := l.follow(ctx, next, appOrigin, login, password, password != "")
 	if err != nil {
 		return err
 	}
-	goToken, err := l.follow(ctx, goOrigin+"/billing/service", goOrigin, login, password, false)
+	goToken, err := l.follow(ctx, goOrigin+"/billing/service", goOrigin, "", "", false)
 	if err != nil {
 		return err
 	}
-	s := Session{AppToken: app, GoToken: goToken, CabinetToken: l.cabinetJWT(ctx)}
-	return Promote(dir, s, NormalizeLogin(expected), func(s Session) (string, error) {
+	s := Session{AppToken: app, GoToken: goToken, CabinetToken: l.cabinetJWT(ctx), SSOToken: l.token(ssoOrigin)}
+	if principal := tokenLogin(s.SSOToken); principal != "" && principal != expected {
+		return &Error{Code: 3, Stage: "principal_mismatch"}
+	}
+	return Promote(dir, s, expected, func(s Session) (string, error) {
 		c := New(s, timeout)
 		v, err := c.Read(ctx, "tech-support-web-type", nil)
 		if err != nil {
@@ -85,13 +132,58 @@ func LoginAndPromote(ctx context.Context, dir, expected, customer, login, passwo
 		if _, err = Rows(v); err != nil {
 			return "", err
 		}
-		return NormalizeLogin(login), nil
+		return expected, nil
 	})
+}
+
+// tokenLogin reads the login claim; an opaque token yields "".
+func tokenLogin(token string) string {
+	var claims struct {
+		Login string `json:"login"`
+		Subd  struct {
+			Login string `json:"login"`
+		} `json:"subd"`
+	}
+	decodeClaims(token, &claims)
+	if claims.Subd.Login != "" {
+		return NormalizeLogin(claims.Subd.Login)
+	}
+	return NormalizeLogin(claims.Login)
+}
+
+// TokenExpiry reads the exp claim without verifying the signature.
+func TokenExpiry(token string) time.Time {
+	var claims struct {
+		Exp int64 `json:"exp"`
+	}
+	decodeClaims(token, &claims)
+	if claims.Exp <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(claims.Exp, 0).UTC()
+}
+
+func decodeClaims(token string, out interface{}) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return
+	}
+	if b, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {
+		_ = json.Unmarshal(b, out)
+	}
 }
 
 type loginFlow struct {
 	http *http.Client
 	key  func() (string, error)
+	otp  OTPSource
+	// submittedAt is when the password form was sent: an older code is stale.
+	submittedAt time.Time
+}
+
+func newLoginFlow(timeout time.Duration) *loginFlow {
+	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+	return &loginFlow{http: &http.Client{Jar: jar, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 func trusted(raw string) bool {
@@ -100,7 +192,7 @@ func trusted(raw string) bool {
 		return false
 	}
 	switch u.Host {
-	case "www.uiscom.ru", "app.uiscom.ru", "sso.uiscom.ru", "go.uiscom.ru", "uis-prod-msk-comagic-api.uiscom.ru":
+	case "www.uiscom.ru", "app.uiscom.ru", "sso.uiscom.ru", "go.uiscom.ru", "uis-prod-msk-comagic-api.uiscom.ru", "uis-prod-msk-uc-sso-api.uiscom.ru":
 		return true
 	}
 	return false
@@ -143,6 +235,9 @@ func (l *loginFlow) request(ctx context.Context, method, raw string, form url.Va
 		return b, loc.String(), nil
 	}
 	if resp.StatusCode != 200 {
+		if e := ssoPageError(raw, b); e != nil {
+			return nil, "", e
+		}
 		code := 6
 		switch resp.StatusCode {
 		case 401:
@@ -160,8 +255,16 @@ func (l *loginFlow) request(ctx context.Context, method, raw string, form url.Va
 var appData = regexp.MustCompile(`(?:window\.)?APP_DATA\s*=\s*`)
 
 type ssoData struct {
+	Page    string `json:"page"`
 	Project string `json:"project"`
-	Form    struct {
+	Code    struct {
+		Channel string `json:"channel"`
+	} `json:"code"`
+	Error struct {
+		Type        string `json:"type"`
+		RefreshTime int    `json:"refresh_time"`
+	} `json:"error_data"`
+	Form struct {
 		CSRF       string      `json:"csrf"`
 		Identity   string      `json:"identity_provider"`
 		NotTrusted interface{} `json:"not_trusted_device"`
@@ -172,8 +275,66 @@ type ssoData struct {
 	} `json:"captcha"`
 }
 
+func parseSSOPage(b []byte) (ssoData, bool) {
+	var d ssoData
+	m := appData.FindIndex(b)
+	if m == nil {
+		return d, false
+	}
+	return d, json.NewDecoder(strings.NewReader(string(b[m[1]:]))).Decode(&d) == nil
+}
+
+// ssoPageError names the refusal an SSO form reports. Only known types become a
+// stage; provider text never does.
+func ssoPageError(raw string, b []byte) error {
+	u, e := url.Parse(raw)
+	if e != nil || u.Host != "sso.uiscom.ru" {
+		return nil
+	}
+	d, _ := parseSSOPage(b)
+	code := 3
+	switch d.Error.Type {
+	case "too_many_attempts", "ip_block":
+		code = 8
+	case "invalid_code", "expired_code", "login":
+	default:
+		return nil
+	}
+	out := &Error{Code: code, Stage: "sso_" + d.Error.Type}
+	if d.Error.RefreshTime > 0 {
+		out.RetryAt = time.Now().UTC().Add(time.Duration(d.Error.RefreshTime) * time.Second)
+	}
+	return out
+}
+
+// submitCode answers the one-time-code page once. UIS limits attempts, so a
+// refused code is an error, never a retry.
+func (l *loginFlow) submitCode(ctx context.Context, page string, d ssoData) (string, error) {
+	if l.otp == nil || l.submittedAt.IsZero() {
+		return "", &Error{Code: 3, Stage: "sso_otp_required"}
+	}
+	if d.Form.CSRF == "" {
+		return "", &Error{Code: 7, Stage: "sso_schema"}
+	}
+	code, e := l.otp(ctx, l.submittedAt, d.Code.Channel)
+	if e != nil {
+		return "", &Error{Code: 3, Stage: "sso_otp_unavailable"}
+	}
+	b, loc, e := l.request(ctx, "POST", page, url.Values{"action": {"verify_code"}, "csrf": {d.Form.CSRF}, "code": {code}})
+	if e != nil {
+		return "", e
+	}
+	if loc == "" {
+		if e = ssoPageError(page, b); e != nil {
+			return "", e
+		}
+		return "", &Error{Code: 3, Stage: "sso_otp_rejected"}
+	}
+	return loc, nil
+}
+
 func (l *loginFlow) follow(ctx context.Context, next, origin, login, password string, allowCaptcha bool) (string, error) {
-	openedForm := false
+	openedForm, codeSent := false, false
 	for i := 0; i < loginSteps; i++ {
 		current := next
 		b, loc, e := l.request(ctx, "GET", current, nil)
@@ -182,6 +343,9 @@ func (l *loginFlow) follow(ctx context.Context, next, origin, login, password st
 				openedForm = true
 				next = ssoLoginURL(origin)
 				continue
+			}
+			if password == "" && ssoCallbackError(current) {
+				return "", &Error{Code: 3, Stage: "sso_session_rejected"}
 			}
 			return "", e
 		}
@@ -193,13 +357,22 @@ func (l *loginFlow) follow(ctx context.Context, next, origin, login, password st
 			continue
 		}
 		u, _ := url.Parse(current)
-		m := appData.FindIndex(b)
-		if !allowCaptcha || u.Host != "sso.uiscom.ru" || m == nil {
+		if u.Host != "sso.uiscom.ru" || appData.FindIndex(b) == nil {
+			break
+		}
+		d, valid := parseSSOPage(b)
+		if valid && d.Page == "login_code" && !codeSent {
+			codeSent = true
+			if next, e = l.submitCode(ctx, current, d); e != nil {
+				return "", e
+			}
+			continue
+		}
+		if !allowCaptcha {
 			break
 		}
 		openedForm = true
-		var d ssoData
-		if json.NewDecoder(strings.NewReader(string(b[m[1]:]))).Decode(&d) != nil || d.Form.CSRF == "" || d.Captcha.Type != "yandex" || d.Captcha.SiteKey == "" {
+		if !valid || d.Form.CSRF == "" || d.Captcha.Type != "yandex" || d.Captcha.SiteKey == "" {
 			return "", &Error{Code: 7, Stage: "sso_schema"}
 		}
 		nt := "false"
@@ -226,7 +399,9 @@ func (l *loginFlow) follow(ctx context.Context, next, origin, login, password st
 			return "", e
 		}
 
-		_, loc, e = l.request(ctx, "POST", current, url.Values{"username": {login}, "password": {password}, "project": {d.Project}, "csrf": {d.Form.CSRF}, "identity_provider": {d.Form.Identity}, "not_trusted_device": {nt}, "smart-token": {token}})
+		// The mail carries whole seconds, and its clock is not ours.
+		l.submittedAt = time.Now().Add(-5 * time.Second)
+		b, loc, e = l.request(ctx, "POST", current, url.Values{"username": {login}, "password": {password}, "project": {d.Project}, "csrf": {d.Form.CSRF}, "identity_provider": {d.Form.Identity}, "not_trusted_device": {nt}, "smart-token": {token}})
 		if e != nil {
 			return "", e
 		}
@@ -234,6 +409,9 @@ func (l *loginFlow) follow(ctx context.Context, next, origin, login, password st
 			return token, nil
 		}
 		if loc == "" {
+			if e = ssoPageError(current, b); e != nil {
+				return "", e
+			}
 			return "", &Error{Code: 3, Stage: "sso_login"}
 		}
 		next = loc
@@ -251,10 +429,10 @@ func (l *loginFlow) token(origin string) string {
 	return ""
 }
 
-// The new cabinet stores a third credential in the domain auth cookie. It is
+// The new cabinet keeps a third credential in the domain auth cookie. It is
 // optional for legacy support-only sessions; call search requires it explicitly.
 func (l *loginFlow) cabinetJWT(ctx context.Context) string {
-	next := "https://go.uiscom.ru/"
+	next := cabinetCheckURL
 	for i := 0; i < 8; i++ {
 		_, loc, err := l.request(ctx, "GET", next, nil)
 		if err != nil {
