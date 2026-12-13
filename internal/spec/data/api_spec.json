@@ -21,7 +21,7 @@
         "name": "phone_numbers",
         "required": true,
         "type": "array",
-        "description": "Список номеров абонента (array of string)"
+        "description": "Список номеров абонента, не больше 50 000 (array of string; CLI отправляет каждый объектом {\"numa\": \"…\"})"
       },
       {
         "name": "user_id",

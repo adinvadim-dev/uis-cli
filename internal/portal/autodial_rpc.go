@@ -16,6 +16,40 @@ func IsAutodialRPC(method string) bool {
 	return false
 }
 
+// AutodialWireParams returns params as UIS takes them. Since December 2026 the add
+// method wants each number as {"numa": "..."} and refuses the whole request for a
+// plain string; the delete method still takes strings. Objects pass unchanged.
+func AutodialWireParams(method string, params map[string]interface{}) map[string]interface{} {
+	if method != "create.auto_call_campaign_phone_numbers" {
+		return params
+	}
+	var rows []interface{}
+	switch nums := params["phone_numbers"].(type) {
+	case []string:
+		for _, n := range nums {
+			rows = append(rows, n)
+		}
+	case []interface{}:
+		rows = nums
+	}
+	if len(rows) == 0 {
+		return params
+	}
+	wire := map[string]interface{}{}
+	for k, v := range params {
+		wire[k] = v
+	}
+	numbers := make([]interface{}, len(rows))
+	for i, row := range rows {
+		if n, ok := row.(string); ok {
+			row = map[string]interface{}{"numa": n}
+		}
+		numbers[i] = row
+	}
+	wire["phone_numbers"] = numbers
+	return wire
+}
+
 // AutodialRPC uses the cabinet JWT on the RPC host, not an API key parameter.
 // A write is sent once after the configured binding/authentication preflight.
 // Read access does not establish entitlement to mutations; provider rejection
@@ -66,7 +100,7 @@ func (c *Client) AutodialRPC(ctx context.Context, method string, params Object) 
 			return nil, e
 		}
 	}
-	v, e := c.cabinetRequest(ctx, true, Object{"jsonrpc": "2.0", "id": "uis-autodial", "method": method, "params": p}, write)
+	v, e := c.cabinetRequest(ctx, true, Object{"jsonrpc": "2.0", "id": "uis-autodial", "method": method, "params": AutodialWireParams(method, p)}, write)
 	if e != nil {
 		if write {
 			if pe, ok := e.(*Error); ok {
