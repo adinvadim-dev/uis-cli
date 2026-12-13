@@ -194,6 +194,7 @@ func rpc(g *globalFlags, method string, params map[string]interface{}) (json.Raw
 	return resp.Result, nil
 }
 func runRPC(g *globalFlags, method string, p map[string]interface{}) error {
+	p = portal.AutodialWireParams(method, p)
 	if g.DryRun {
 		return writeDryRunRequest(g, method, p)
 	}

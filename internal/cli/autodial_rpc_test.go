@@ -65,3 +65,23 @@ func TestAutodialRPCUsesPrivateSessionWithoutKey(t *testing.T) {
 		t.Fatal("unexpected read count")
 	}
 }
+
+// The public Data API route takes the same {"numa": "..."} objects as the cabinet route.
+func TestAddNumbersPlanUsesProviderObjects(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("UIS_CONFIG", filepath.Join(dir, "missing.toml"))
+	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("UIS_TOKEN", "fixture-key")
+	for _, numbers := range []string{`["70000000000"]`, `[{"numa":"70000000000"}]`} {
+		out := capture(t, func() {
+			r := newRootCmd()
+			r.SetArgs([]string{"--json", "--dry-run", "auto-call-campaign-phone-numbers", "create", "--source", "dataapi", "--params-json", `{"campaign_id":1,"phone_numbers":` + numbers + `}`})
+			if e := r.Execute(); e != nil {
+				t.Fatal(e)
+			}
+		})
+		if strings.Count(out, `"numa"`) != 1 {
+			t.Fatalf("plan does not carry one numa object: %s", out)
+		}
+	}
+}

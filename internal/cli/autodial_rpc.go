@@ -65,7 +65,7 @@ func runAutodialRPC(g *globalFlags, cmd *cobra.Command, method string, params ma
 		if source == "auto" {
 			return false, nil
 		}
-		return true, emit(g, portal.Object{"source": "private.cabinet_rpc", "method": method, "params": redactParams(p), "network": false})
+		return true, emit(g, portal.Object{"source": "private.cabinet_rpc", "method": method, "params": redactParams(portal.AutodialWireParams(method, p)), "network": false})
 	}
 	write := method != "get.auto_call_campaigns"
 	if write {

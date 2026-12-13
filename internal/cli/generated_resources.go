@@ -59,7 +59,7 @@ func init() {
 							FlagJSON:    "phone-numbers-json",
 							Required:    true,
 							Type:        "array",
-							Description: "Список номеров абонента (array of string)",
+							Description: "Список номеров абонента, не больше 50 000 (array of string; CLI отправляет каждый объектом {\"numa\": \"…\"})",
 						},
 						{
 							Name:        "user_id",

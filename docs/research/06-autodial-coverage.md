@@ -9,7 +9,7 @@ Private contracts were recovered from the supervisor frontend (build 2026-10-19)
 | Operation | Surface | Endpoint / method | CLI | Status / evidence |
 | --- | --- | --- | --- | --- |
 | List campaigns / contact outcomes | Cabinet JWT or Data API key | get.auto_call_campaigns | auto-call-campaigns list; call get.auto_call_campaigns | verified-live, generated/raw × auto/private CLI; dataapi key path not live-tested |
-| Add numbers | Cabinet JWT or Data API key | create.auto_call_campaign_phone_numbers | auto-call-campaign-phone-numbers create | verified-live CLI, synthetic owned contacts; read-back required |
+| Add numbers | Cabinet JWT or Data API key | create.auto_call_campaign_phone_numbers | auto-call-campaign-phone-numbers create | verified-live CLI, synthetic owned contacts; read-back required. Wire format since December 2026: each number is `{"numa": "…"}`, at most 50 000 per request; the CLI takes plain strings and converts |
 | Remove numbers | Cabinet JWT or Data API key | delete.auto_call_campaign_phone_numbers | auto-call-campaign-phone-numbers delete | verified-live CLI; logically deleted rows remain; finalized contacts cannot be removed |
 | Set status / cancel | Cabinet JWT or Data API key | set.auto_call_campaign_status | auto-call-campaign-status set | verified-live CLI cancellation; unchanged acknowledgement is outcome_unknown |
 | Start / resume | Cabinet JWT RPC | set.auto_call_campaign_status in_process | autodial start/resume ID | implemented; dry-run-only live proof, would initiate calls |

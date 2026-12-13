@@ -1,0 +1,1 @@
+Adding numbers to an outgoing campaign works again: since December 2026 UIS takes each number as `{"numa": "…"}` and refuses the whole request for plain strings. `auto-call-campaign-phone-numbers create` still accepts plain strings and sends the new format on both the private and the Data API route.

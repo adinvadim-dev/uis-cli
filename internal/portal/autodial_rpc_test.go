@@ -125,6 +125,16 @@ func TestAutodialRPCWrappedAcknowledgementVerified(t *testing.T) {
 					t.Fatal("wrong outgoing mutation")
 				}
 				writes++
+				if sent := v["params"].(map[string]interface{})["phone_numbers"]; method != "set.auto_call_campaign_status" {
+					got, _ := json.Marshal(sent)
+					want := `["70000000000"]`
+					if method == "create.auto_call_campaign_phone_numbers" {
+						want = `[{"numa":"70000000000"}]`
+					}
+					if string(got) != want {
+						t.Errorf("phone_numbers on the wire: %s, want %s", got, want)
+					}
+				}
 				io.WriteString(w, `{"jsonrpc":"2.0","id":"uis-autodial","result":{"data":{},"metadata":{}}}`)
 			}))
 			defer s.Close()
