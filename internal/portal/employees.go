@@ -356,6 +356,26 @@ func (c *Client) StaffSoftphone(ctx context.Context, id string) (Object, error) 
 	}
 	return staffEnvelope(Object{"employee_id": id, "settings": settings}), nil
 }
+
+// SoftphoneState is the part of the cabinet softphone card onboarding needs:
+// whether telephony (VA) is active and click-to-call auto-answer.
+type SoftphoneState struct {
+	Active                bool
+	ClickToCallAutoAnswer bool
+}
+
+func (c *Client) StaffSoftphoneState(ctx context.Context, id string) (SoftphoneState, error) {
+	o, e := c.staffRaw(ctx, "employees", id)
+	if e != nil {
+		return SoftphoneState{}, e
+	}
+	va, ok := o["va_settings"].(map[string]interface{})
+	if !ok {
+		return SoftphoneState{}, staffError(7, "softphone_schema")
+	}
+	return SoftphoneState{Active: va["is_active"] == true, ClickToCallAutoAnswer: va["is_click_to_call_auto_answer_enabled"] == true}, nil
+}
+
 func (c *Client) StaffGroups(ctx context.Context, id string) (Object, error) {
 	o, e := c.staffRaw(ctx, "employees", id)
 	if e != nil {
