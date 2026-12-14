@@ -254,6 +254,9 @@ staff softphone update ID --payload-file FILE
 staff sip-lines list [--employee-id ID]
 staff sip-lines get ID
 staff sip-lines update ID --payload-file FILE
+staff licences ID
+staff licences set ID [--va on|off] [--call-center on|off]
+staff limits
 staff onboard …   (see Softphone onboarding below)
 ```
 
@@ -283,30 +286,47 @@ See [coverage and deferrals](research/10-employees-coverage.md).
 ### Softphone onboarding
 
 ```text
-staff onboard --email EMAIL --last-name NAME [--first-name NAME] --group-id ID [--group-id ID] --virtual-number 7XXXXXXXXXX
-staff onboard --employee-id ID [--group-id ID] [--virtual-number 7XXXXXXXXXX] [--reset-password]
+staff onboard --email EMAIL --last-name NAME [--first-name NAME] --group-id ID [--group-id ID] --virtual-number 7XXXXXXXXXX [--password-file FILE] [--call-center-licence]
+staff onboard --employee-id ID [--group-id ID] [--virtual-number 7XXXXXXXXXX] [--reset-password] [--password-file FILE] [--call-center-licence]
 staff onboard --check (--employee-id ID | --email EMAIL) [--group-id ID]
 ```
 
 Creates or completes one employee for the UIS Softphone, combining the Data API
 key and the promoted private session. The standard was observed on the 17
 operators already working in the softphone (2026-12-14): every call type and
-direction with `call_recording: all`; operator workplace login = email with a
-generated password (the Softphone, web RMO and UIS Mobile sign in with it); an
-`in_out` SIP line on a fixed virtual number, listed in the employee phones with
-2 channels and 30 s dial time; cabinet card click-to-call auto-answer on.
-Hiding numbers, outgoing auto-answer and multiterminal vary per operator and are
-never changed. Groups are added, never removed; other phones are kept.
+direction with `call_recording: all`; workplace login = email with a password
+(the Softphone, web RMO and UIS Mobile sign in with it); the `va` licence with
+telephony on; an `in_out` SIP line on a fixed virtual number, listed in the
+employee phones with 2 channels and 30 s dial time; cabinet card click-to-call
+auto-answer on. Hiding numbers, outgoing auto-answer and multiterminal vary per
+operator and are never changed. Groups are added, never removed; other phones
+are kept.
+
+The account has no «Консультант» component, so the Data API `operator` block is
+refused (`parameter_component_disabled`) and never sent. Login and password are set
+on the cabinet card (`PUT /common/employee-staff/{id}` with `login`, `password`,
+the current `app_role_id` or «Оператор» 230008 for a card without one, and
+`is_checked: false`), verified by read-back of the login, the cabinet user behind it
+and the role; the Data API `login` mirrors it afterwards.
+
+Steps: create the employee (or fix its call profile/groups) → card credentials →
+`va` (and, with `--call-center-licence`, `call_center_employee` when a seat is free;
+otherwise a warning) → telephony on → SIP line (UIS may create one itself when `va`
+is given; it is read before creating) → phone params → click-to-call auto-answer.
+Before any write the command needs the private session (exit 3 with the recovery
+command) and a free `va` seat unless the employee already holds it (exit 7).
 
 Each step derives from a fresh read: a rerun continues from the first missing
-step, an employee created by an earlier run is found again by its login, and
-nothing is deleted. One confirmation (or `--force`) covers the workflow; each
-write is still sent once. The password is printed once in `softphone_password`
-(on create, missing credentials or `--reset-password`) and never stored. The
-cabinet step is last and non-fatal: without a private session it becomes a
-warning and `ready=false`. `--check` performs only reads. `--dry-run` lists the
-steps without config, credential or network I/O. `--skip-cabinet` leaves the
-card alone.
+step, an employee created by an earlier run is found again by its login or, before
+credentials are set, by its email; nothing is deleted. One confirmation (or
+`--force`) covers the workflow; each write is still sent once. A generated
+password is printed once in `softphone_password` (on create, missing credentials
+or `--reset-password`) and never stored; on a failure after it was issued the
+error points to `--reset-password`. `--password-file FILE` sets a known password
+instead (first line, 8–64 characters, never printed; `password_set` reports it);
+an existing login keeps its password unless `--reset-password`. `--check` performs
+only reads, and without a private session reports the cabinet checks as not
+verified. `--dry-run` lists the steps without config, credential or network I/O.
 
 Examples (synthetic IDs; JSON goes in a private local file):
 
@@ -318,6 +338,21 @@ uis --account medivey --json staff sip-lines list --employee-id 123
 uis --dry-run --json staff softphone update 123 --payload-file softphone.json
 uis --account medivey --force --json staff softphone update 123 --payload-file softphone.json
 ```
+
+Card writes always resend the current `app_role_id`: a save without it clears the
+employee's cabinet role (verified live 2026-12-14). It is the only rights field sent.
+
+### Licences and seats
+
+`staff licences ID` reads every licence flag of one employee from
+`GET /common/employee-license`; `staff licences set` gives or takes `va`
+(«Сотрудник ВАТС», telephony) and `call_center_employee` («Сотрудник КЦ», the
+autodial operator directory) with one `PUT /common/employee-license/-1` carrying the
+employee's full flag map, verified by read-back. Giving needs a free purchased seat
+(`GET /billing/limit`: `value` = purchased, `real_value` = used); without one the
+command exits 7 (`staff_no_seat`) before any write. Seats are never bought here:
+billing counts purchased seats, so reassigning within that count is free.
+`staff limits` shows purchased/used/free for both pools.
 
 Write compatibility limit: the frontend submits a full form; the server's minimal
 required DTO and omission semantics have not been verified by a live write. The

@@ -28,5 +28,6 @@ Preconditions: launch/doctor passed for local guards. A live effect journey addi
 
 - Dry-run skips authentication, network and persistence; it cannot prove a provider accepts the PUT DTO.
 - Exit 9 means reconcile the same identity before any retry. No blind resend or automatic rollback after uncertain dispatch.
-- Credential/rights/licence edits, registration reset, SIP reassignment and group CRUD are outside these narrow update commands.
+- Credential/rights/licence edits, registration reset, SIP reassignment and group CRUD are outside these narrow update commands. Licences have their own `staff licences set` (local guards: `go test ./internal/cli -run TestStaffLicence`; HTTP-boundary: `go test ./internal/portal -run 'TestStaffSet|TestStaffActivate|TestStaffLicence'`); onboarding sets card credentials through the same send-once/read-back adapter.
+- Every employee card save resends the current `app_role_id`: UIS clears the role when it is omitted.
 - No ETag/version contract was observed; shared live editing is not isolated.

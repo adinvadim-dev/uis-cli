@@ -357,25 +357,6 @@ func (c *Client) StaffSoftphone(ctx context.Context, id string) (Object, error) 
 	return staffEnvelope(Object{"employee_id": id, "settings": settings}), nil
 }
 
-// SoftphoneState is the part of the cabinet softphone card onboarding needs:
-// whether telephony (VA) is active and click-to-call auto-answer.
-type SoftphoneState struct {
-	Active                bool
-	ClickToCallAutoAnswer bool
-}
-
-func (c *Client) StaffSoftphoneState(ctx context.Context, id string) (SoftphoneState, error) {
-	o, e := c.staffRaw(ctx, "employees", id)
-	if e != nil {
-		return SoftphoneState{}, e
-	}
-	va, ok := o["va_settings"].(map[string]interface{})
-	if !ok {
-		return SoftphoneState{}, staffError(7, "softphone_schema")
-	}
-	return SoftphoneState{Active: va["is_active"] == true, ClickToCallAutoAnswer: va["is_click_to_call_auto_answer_enabled"] == true}, nil
-}
-
 func (c *Client) StaffGroups(ctx context.Context, id string) (Object, error) {
 	o, e := c.staffRaw(ctx, "employees", id)
 	if e != nil {
@@ -458,7 +439,8 @@ func staffWritableValue(key string, v interface{}) interface{} {
 }
 
 // The cabinet submits a full editor form. Keep only observed writable fields;
-// never echo computed summaries or auth material into a request DTO.
+// never echo computed summaries or auth material into a request DTO. The role is
+// the one rights field resent: UIS clears it when omitted.
 func staffWriteDTO(resource string, raw Object) Object {
 	fields := strings.Fields("id first_name last_name patronymic description email phone schedule_id absence_periods absence_substitute_employee_id staff_group_ids main_staff_group_id va_settings omni_settings ca_settings call_center_settings contact_center_settings")
 	if resource == "sip-lines" {
@@ -472,6 +454,10 @@ func staffWriteDTO(resource string, raw Object) Object {
 	}
 	if resource == "sip-lines" {
 		out["is_send_info_to_mail"] = false
+	} else {
+		// A card saved without app_role_id loses its cabinet role (verified live
+		// 2026-12-14): always resend the current one, null included.
+		out["app_role_id"] = raw["app_role_id"]
 	}
 	return out
 }

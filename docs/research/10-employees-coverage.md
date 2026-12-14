@@ -30,7 +30,8 @@ See [private contract research](09-employees-private-contracts.md),
 | Employee softphone card in `va_settings` | `staff softphone get|update ID` | Hide customer numbers, click-to-call auto-answer, other outbound auto-answer; booleans only, active VA required |
 | Private SIP registration and last/current registrations | `staff sip-lines list --employee-id ID`, `get ID` | Registration boolean distinct from line lock state; safe UA/time/closed projection; IP and credentials omitted |
 | Private SIP line settings | `staff sip-lines update ID` | State (`active`/`manual_lock`), channels (1–2), multiterminality; no credential or assignment writes |
-| Softphone onboarding (Data API employee + operator login, SIP line, phone params, cabinet click-to-call) | `staff onboard` | Idempotent reruns, one confirmation, each write once, password printed once; `--check` read-only (verified live 2026-12-14) |
+| Softphone onboarding (Data API employee, cabinet login/password/role, `va` licence, telephony, SIP line, phone params, click-to-call) | `staff onboard` | Idempotent reruns, one confirmation, each write once, generated password printed once; `--check` read-only (verified live 2026-12-14) |
+| Licences and seats | `staff licences ID [set]`, `staff limits` | `va` and `call_center_employee` only; giving needs a free purchased seat, never buys; full flag map PUT and read-back |
 
 All writes require task authorization and confirmation/`--force`; dry-run validates
 locally and does not read config, sessions, credentials or network. Plans expose
@@ -49,8 +50,9 @@ not been established; no guessed reset command is offered. SIP registration rows
 are the cabinet snapshot, not complete event history. No continuous health or
 historical completeness guarantee exists.
 
-Credential generation/reveal/email, employee creation/deletion, roles, API rights,
-licenses, caller-ID permissions, number provisioning, SIP reassignment and group
+Credential reveal/email, employee deletion, role changes (a card without a role
+only gets «Оператор» during onboarding), API rights, licences other than `va` and
+`call_center_employee`, seat purchases, caller-ID permissions, number provisioning, SIP reassignment and group
 CRUD are outside this operational diagnostic/change boundary. SIP reassignment
 uses a separate replace POST followed by PUT; it is intentionally deferred rather
 than approximated by a single employee_id change. Group membership can be edited
