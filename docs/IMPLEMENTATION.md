@@ -66,9 +66,14 @@ CRUD). No production employee write was performed for this feature.
 ## Softphone onboarding (2026-12-14)
 
 `staff onboard` creates or completes an employee for the UIS Softphone through
-documented Data API writes (`create.employees` with the `operator` block,
-`update.employees`, `create.sip_lines`) plus the existing cabinet softphone
-write for click-to-call auto-answer. The standard comes from read-only
+documented Data API writes (`create.employees`, `update.employees`,
+`create.sip_lines`) plus cabinet writes: card credentials and role, licences,
+telephony and click-to-call auto-answer. The Data API `operator` block is not
+used: the account has no «Консультант» component and UIS refuses the whole call.
+The cabinet wire contracts (card credentials, `employee-license`, `billing/limit`,
+telephony activation, the role wiped by a save without `app_role_id`) were
+established live in Medivey on 2026-12-14 while onboarding five operators;
+uis-cli mirrors them with fixture tests and no new production write. The standard comes from read-only
 production observation of all employees and the 17 softphone operators' cabinet
 cards. `--check` was verified live and read-only against three production
 operators (ready, partially configured, legacy without a SIP line). No

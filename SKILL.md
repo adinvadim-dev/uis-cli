@@ -60,7 +60,11 @@ SIP addresses/logins, server/IP details, tokens and contact addresses.
 
 To get an operator ready for the UIS Softphone, run `staff onboard --check --employee-id ID`
 first, then `staff onboard` with the same identity (task authorization required; the
-password is printed once — hand it over, never store it). See
+password is printed once — hand it over, never store it; `--password-file` sets a known one,
+e.g. the same as in Medivey, and is never printed). It needs the private session and a free
+`va` seat (`staff limits`); `--call-center-licence` also gives the autodial seat. Licences of
+one employee: `staff licences ID` and `staff licences set ID --va on|off --call-center on|off`
+(never buys seats; reassigning within the purchased count is free). See
 [softphone onboarding](docs/CLI_SPEC.md#softphone-onboarding).
 
 For authorized changes use `staff employees update ID`, `staff softphone update ID`
