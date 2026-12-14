@@ -34,7 +34,7 @@ func staffPayload(file string) (portal.Object, error) {
 }
 
 func newStaff(g *globalFlags) *cobra.Command {
-	root := &cobra.Command{Use: "staff", Short: "Employee cards, groups, softphone and SIP registration (private cabinet)"}
+	root := &cobra.Command{Use: "staff", Short: "Employee cards, groups, softphone, SIP registration and licences (private cabinet)"}
 	for _, resource := range []string{"employees", "groups", "softphone", "sip-lines"} {
 		resource := resource
 		group := &cobra.Command{Use: resource}
@@ -132,6 +132,6 @@ func newStaff(g *globalFlags) *cobra.Command {
 		}
 		root.AddCommand(group)
 	}
-	root.AddCommand(newStaffOnboard(g))
+	root.AddCommand(newStaffOnboard(g), newStaffLicences(g), newStaffLimits(g))
 	return root
 }

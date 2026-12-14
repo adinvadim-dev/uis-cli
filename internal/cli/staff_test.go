@@ -49,6 +49,9 @@ func TestStaffDryRunEveryRouteHasNoSessionOrCredentialIO(t *testing.T) {
 		{[]string{"sip-lines", "list", "--employee-id", "11"}, "", "GET", "/pbx/employee-sip-line"},
 		{[]string{"sip-lines", "get", "31"}, "", "GET", "/pbx/employee-sip-line/31"},
 		{[]string{"sip-lines", "update", "31"}, `{"state":"manual_lock","channels_count":2,"is_multiterminal":false}`, "PUT", "/pbx/employee-sip-line/31"},
+		{[]string{"licences", "11"}, "", "GET", "/common/employee-license"},
+		{[]string{"licences", "set", "11", "--va", "on", "--call-center", "off"}, "", "PUT", "/common/employee-license/-1"},
+		{[]string{"limits"}, "", "GET", "/billing/limit"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			args := append([]string{"--json", "--dry-run", "--no-input", "staff"}, tc.args...)
@@ -119,6 +122,23 @@ func TestStaffWritesRequireConfirmationBeforeConfig(t *testing.T) {
 				t.Fatal("confirmation failure leaked patch")
 			}
 		})
+	}
+}
+
+func TestStaffLicenceWritesRequireConfirmationAndValidFlags(t *testing.T) {
+	t.Setenv("UIS_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	var result int
+	out := capture(t, func() {
+		result = Run([]string{"--json", "--no-input", "staff", "licences", "set", "11", "--va", "on"})
+	})
+	if result != 10 || !strings.Contains(out, `"code":"confirmation_required"`) {
+		t.Fatalf("expected confirmation guard before config: %d %s", result, out)
+	}
+	for _, args := range [][]string{{"licences", "set", "11"}, {"licences", "set", "11", "--va", "yes"}, {"licences", "set", "0", "--va", "on"}, {"licences", "../11"}} {
+		capture(t, func() { result = Run(append([]string{"--json", "--dry-run", "staff"}, args...)) })
+		if result != 2 {
+			t.Fatalf("invalid licence call accepted: %v, code %d", args, result)
+		}
 	}
 }
 
