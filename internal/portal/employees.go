@@ -458,7 +458,8 @@ func staffWritableValue(key string, v interface{}) interface{} {
 }
 
 // The cabinet submits a full editor form. Keep only observed writable fields;
-// never echo computed summaries or auth material into a request DTO.
+// never echo computed summaries or auth material into a request DTO. The role is
+// the one rights field resent: UIS clears it when omitted.
 func staffWriteDTO(resource string, raw Object) Object {
 	fields := strings.Fields("id first_name last_name patronymic description email phone schedule_id absence_periods absence_substitute_employee_id staff_group_ids main_staff_group_id va_settings omni_settings ca_settings call_center_settings contact_center_settings")
 	if resource == "sip-lines" {
@@ -472,6 +473,10 @@ func staffWriteDTO(resource string, raw Object) Object {
 	}
 	if resource == "sip-lines" {
 		out["is_send_info_to_mail"] = false
+	} else {
+		// A card saved without app_role_id loses its cabinet role (verified live
+		// 2026-12-14): always resend the current one, null included.
+		out["app_role_id"] = raw["app_role_id"]
 	}
 	return out
 }

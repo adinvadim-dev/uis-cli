@@ -289,9 +289,13 @@ func TestStaffUpdatePreservesDTOAndVerifies(t *testing.T) {
 					if err := d.Decode(&sent); err != nil {
 						t.Error(err)
 					}
-					// The server stores editor fields while retaining omitted account metadata.
+					// The server stores editor fields while retaining omitted account
+					// metadata, except the role: UIS clears it when the form omits it.
 					for k, v := range sent {
 						saved[k] = v
+					}
+					if _, ok := sent["app_role_id"]; !ok && tc.resource != "sip-lines" {
+						saved["app_role_id"] = nil
 					}
 					io.WriteString(w, `{}`)
 				default:
@@ -307,7 +311,7 @@ func TestStaffUpdatePreservesDTOAndVerifies(t *testing.T) {
 			if reads != 2 || writes != 1 {
 				t.Fatalf("must read fresh, send once, read back: reads=%d writes=%d", reads, writes)
 			}
-			for _, forbidden := range []string{"password", "login", "api_token", "app_role_id", "is_token_active", "is_sip_registered", "is_registered", "full_name"} {
+			for _, forbidden := range []string{"password", "login", "api_token", "is_token_active", "is_sip_registered", "is_registered", "full_name"} {
 				if _, exists := sent[forbidden]; exists {
 					t.Errorf("request included auth, rights or computed field %s", forbidden)
 				}
@@ -328,6 +332,9 @@ func TestStaffUpdatePreservesDTOAndVerifies(t *testing.T) {
 					t.Fatal("SIP update could email credentials")
 				}
 			} else {
+				if !reflect.DeepEqual(sent["app_role_id"], before["app_role_id"]) {
+					t.Fatalf("employee save must resend the current role, sent %v", sent["app_role_id"])
+				}
 				va := sent["va_settings"].(map[string]interface{})
 				oldVA := before["va_settings"].(map[string]interface{})
 				if !reflect.DeepEqual(va["phones"], oldVA["phones"]) || va["is_active"] != true || !reflect.DeepEqual(sent["omni_settings"], before["omni_settings"]) {
