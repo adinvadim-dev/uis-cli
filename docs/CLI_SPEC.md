@@ -254,6 +254,7 @@ staff softphone update ID --payload-file FILE
 staff sip-lines list [--employee-id ID]
 staff sip-lines get ID
 staff sip-lines update ID --payload-file FILE
+staff onboard …   (see Softphone onboarding below)
 ```
 
 Every read is live and carries source/observation time. Lists fetch the cabinet's
@@ -278,6 +279,34 @@ bounded fresh GET verifies requested effects and unchanged rights/ownership/sett
 never resends the mutation. Exit 9 means unknown outcome: re-read the same ID
 before retrying. Other errors use the existing CLI exit taxonomy/envelope.
 See [coverage and deferrals](research/10-employees-coverage.md).
+
+### Softphone onboarding
+
+```text
+staff onboard --email EMAIL --last-name NAME [--first-name NAME] --group-id ID [--group-id ID] --virtual-number 7XXXXXXXXXX
+staff onboard --employee-id ID [--group-id ID] [--virtual-number 7XXXXXXXXXX] [--reset-password]
+staff onboard --check (--employee-id ID | --email EMAIL) [--group-id ID]
+```
+
+Creates or completes one employee for the UIS Softphone, combining the Data API
+key and the promoted private session. The standard was observed on the 17
+operators already working in the softphone (2026-12-14): every call type and
+direction with `call_recording: all`; operator workplace login = email with a
+generated password (the Softphone, web RMO and UIS Mobile sign in with it); an
+`in_out` SIP line on a fixed virtual number, listed in the employee phones with
+2 channels and 30 s dial time; cabinet card click-to-call auto-answer on.
+Hiding numbers, outgoing auto-answer and multiterminal vary per operator and are
+never changed. Groups are added, never removed; other phones are kept.
+
+Each step derives from a fresh read: a rerun continues from the first missing
+step, an employee created by an earlier run is found again by its login, and
+nothing is deleted. One confirmation (or `--force`) covers the workflow; each
+write is still sent once. The password is printed once in `softphone_password`
+(on create, missing credentials or `--reset-password`) and never stored. The
+cabinet step is last and non-fatal: without a private session it becomes a
+warning and `ready=false`. `--check` performs only reads. `--dry-run` lists the
+steps without config, credential or network I/O. `--skip-cabinet` leaves the
+card alone.
 
 Examples (synthetic IDs; JSON goes in a private local file):
 

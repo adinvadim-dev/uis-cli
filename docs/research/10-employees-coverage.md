@@ -30,6 +30,7 @@ See [private contract research](09-employees-private-contracts.md),
 | Employee softphone card in `va_settings` | `staff softphone get|update ID` | Hide customer numbers, click-to-call auto-answer, other outbound auto-answer; booleans only, active VA required |
 | Private SIP registration and last/current registrations | `staff sip-lines list --employee-id ID`, `get ID` | Registration boolean distinct from line lock state; safe UA/time/closed projection; IP and credentials omitted |
 | Private SIP line settings | `staff sip-lines update ID` | State (`active`/`manual_lock`), channels (1–2), multiterminality; no credential or assignment writes |
+| Softphone onboarding (Data API employee + operator login, SIP line, phone params, cabinet click-to-call) | `staff onboard` | Idempotent reruns, one confirmation, each write once, password printed once; `--check` read-only (verified live 2026-12-14) |
 
 All writes require task authorization and confirmation/`--force`; dry-run validates
 locally and does not read config, sessions, credentials or network. Plans expose

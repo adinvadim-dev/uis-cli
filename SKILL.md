@@ -58,6 +58,11 @@ from an employee's available/DND status. `registrations` contains only the curre
 or last rows exposed by the cabinet, not complete history. Outputs omit passwords,
 SIP addresses/logins, server/IP details, tokens and contact addresses.
 
+To get an operator ready for the UIS Softphone, run `staff onboard --check --employee-id ID`
+first, then `staff onboard` with the same identity (task authorization required; the
+password is printed once — hand it over, never store it). See
+[softphone onboarding](docs/CLI_SPEC.md#softphone-onboarding).
+
 For authorized changes use `staff employees update ID`, `staff softphone update ID`
 or `staff sip-lines update ID` with `--payload-file FILE`. Read
 [the patch contract and gaps](docs/research/10-employees-coverage.md) and

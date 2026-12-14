@@ -63,6 +63,19 @@ for source evidence, read-only live verification and explicit deferrals (notably
 registration reset, credential rotation, SIP reassignment, roles/licenses and group
 CRUD). No production employee write was performed for this feature.
 
+## Softphone onboarding (2026-12-14)
+
+`staff onboard` creates or completes an employee for the UIS Softphone through
+documented Data API writes (`create.employees` with the `operator` block,
+`update.employees`, `create.sip_lines`) plus the existing cabinet softphone
+write for click-to-call auto-answer. The standard comes from read-only
+production observation of all employees and the 17 softphone operators' cabinet
+cards. `--check` was verified live and read-only against three production
+operators (ready, partially configured, legacy without a SIP line). No
+production employee was created or changed for this feature; the first live
+create remains an explicitly authorized step. Medivey ships the same standard in
+its `/cc` user card and `medivey cc user uis-softphone`.
+
 ## Operator comparison (2026-11-10)
 
 Private search adds opt-in analysis fields and bounded multi-page collection.

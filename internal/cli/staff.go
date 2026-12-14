@@ -132,5 +132,6 @@ func newStaff(g *globalFlags) *cobra.Command {
 		}
 		root.AddCommand(group)
 	}
+	root.AddCommand(newStaffOnboard(g))
 	return root
 }
